@@ -1,0 +1,872 @@
+{
+  "properties": {
+    "connectionReferences": {
+      "shared_flowmanagement": {
+        "runtimeSource": "embedded",
+        "connection": {
+          "connectionReferenceLogicalName": "ya_sharedflowmanagement_copyflow"
+        },
+        "api": {
+          "name": "shared_flowmanagement"
+        }
+      }
+    },
+    "definition": {
+      "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+      "contentVersion": "1.0.0.0",
+      "parameters": {
+        "$connections": {
+          "defaultValue": {},
+          "type": "Object"
+        },
+        "$authentication": {
+          "defaultValue": {},
+          "type": "SecureObject"
+        }
+      },
+      "triggers": {
+        "manual": {
+          "type": "Request",
+          "kind": "Button",
+          "inputs": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "title": "Flow",
+                  "type": "string",
+                  "x-ms-dynamically-added": true,
+                  "description": "複製するフローの URL、ID、または名前",
+                  "x-ms-content-hint": "TEXT"
+                },
+                "text_1": {
+                  "title": "EnvironmentId",
+                  "type": "string",
+                  "x-ms-dynamically-added": true,
+                  "description": "環境の ID (省略可)。省略すると、このフローがある環境を使う。URL を指定したときは不要",
+                  "x-ms-content-hint": "TEXT"
+                },
+                "boolean": {
+                  "title": "AsAdmin",
+                  "type": "boolean",
+                  "x-ms-dynamically-added": true,
+                  "description": "管理者として検索する (省略可)。環境の管理者の権限が必要",
+                  "x-ms-content-hint": "BOOLEAN"
+                },
+                "boolean_1": {
+                  "title": "Start",
+                  "type": "boolean",
+                  "x-ms-dynamically-added": true,
+                  "description": "複製したフローをオンにする (省略可)。省略するとオフのまま作成する",
+                  "x-ms-content-hint": "BOOLEAN"
+                }
+              },
+              "required": [
+                "text"
+              ]
+            }
+          }
+        }
+      },
+      "actions": {
+        "変数Definitionを初期化する": {
+          "runAfter": {},
+          "type": "InitializeVariable",
+          "inputs": {
+            "variables": [
+              {
+                "name": "Definition",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "複製": {
+          "runAfter": {
+            "変数Definitionを初期化する": [
+              "Succeeded"
+            ]
+          },
+          "type": "Scope",
+          "actions": {
+            "入力の_ID": {
+              "runAfter": {},
+              "type": "Compose",
+              "inputs": "@if(contains(trim(triggerBody()?['text']), '/flows/'), first(split(first(split(last(split(replace(trim(triggerBody()?['text']), '/flows/shared/', '/flows/'), '/flows/')), '/')), '?')), trim(triggerBody()?['text']))",
+              "description": "URL のときは、/flows/ の後ろの ID を取り出す"
+            },
+            "環境_ID": {
+              "runAfter": {},
+              "type": "Compose",
+              "inputs": "@if(contains(trim(triggerBody()?['text']), '/environments/'), first(split(last(split(trim(triggerBody()?['text']), '/environments/')), '/')), if(empty(triggerBody()?['text_1']), workflow()?['tags']?['environmentName'], trim(triggerBody()?['text_1'])))",
+              "description": "URL の環境、入力の環境、このフローの環境の順に使う"
+            },
+            "ID_か名前か": {
+              "runAfter": {
+                "入力の_ID": [
+                  "Succeeded"
+                ],
+                "環境_ID": [
+                  "Succeeded"
+                ]
+              },
+              "type": "If",
+              "expression": {
+                "equals": [
+                  "@and(equals(length(outputs('入力の_ID')), 36), equals(length(split(outputs('入力の_ID'), '-')), 5))",
+                  true
+                ]
+              },
+              "actions": {},
+              "else": {
+                "actions": {
+                  "一覧の取得": {
+                    "runAfter": {},
+                    "type": "If",
+                    "expression": {
+                      "equals": [
+                        "@equals(triggerBody()?['boolean'], true)",
+                        true
+                      ]
+                    },
+                    "actions": {
+                      "一覧の取得_管理者": {
+                        "runAfter": {},
+                        "type": "OpenApiConnection",
+                        "inputs": {
+                          "host": {
+                            "connectionName": "shared_flowmanagement",
+                            "operationId": "ListFlowsInEnvironment_V2",
+                            "apiId": "/providers/Microsoft.PowerApps/apis/shared_flowmanagement"
+                          },
+                          "parameters": {
+                            "environmentName": "@outputs('環境_ID')"
+                          },
+                          "authentication": {
+                            "type": "Raw",
+                            "value": "@json(decodeBase64(triggerOutputs().headers['X-MS-APIM-Tokens']))['$ConnectionKey']"
+                          }
+                        }
+                      }
+                    },
+                    "else": {
+                      "actions": {
+                        "一覧の取得_自分": {
+                          "runAfter": {},
+                          "type": "OpenApiConnection",
+                          "inputs": {
+                            "host": {
+                              "connectionName": "shared_flowmanagement",
+                              "operationId": "ListMyFlows",
+                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_flowmanagement"
+                            },
+                            "parameters": {
+                              "environmentName": "@outputs('環境_ID')"
+                            },
+                            "authentication": {
+                              "type": "Raw",
+                              "value": "@json(decodeBase64(triggerOutputs().headers['X-MS-APIM-Tokens']))['$ConnectionKey']"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "名前が一致するフロー": {
+                    "runAfter": {
+                      "一覧の取得": [
+                        "Succeeded"
+                      ]
+                    },
+                    "type": "Query",
+                    "inputs": {
+                      "from": "@if(equals(triggerBody()?['boolean'], true), outputs('一覧の取得_管理者')?['body/value'], outputs('一覧の取得_自分')?['body/value'])",
+                      "where": "@equals(item()?['properties']?['displayName'], outputs('入力の_ID'))"
+                    }
+                  },
+                  "候補": {
+                    "runAfter": {
+                      "名前が一致するフロー": [
+                        "Succeeded"
+                      ]
+                    },
+                    "type": "Select",
+                    "inputs": {
+                      "from": "@body('名前が一致するフロー')",
+                      "select": {
+                        "flowid": "@item()?['name']",
+                        "displayname": "@item()?['properties']?['displayName']",
+                        "createdtime": "@item()?['properties']?['createdTime']"
+                      }
+                    }
+                  },
+                  "候補がないとき": {
+                    "runAfter": {
+                      "候補": [
+                        "Succeeded"
+                      ]
+                    },
+                    "type": "If",
+                    "expression": {
+                      "equals": [
+                        "@length(body('候補'))",
+                        0
+                      ]
+                    },
+                    "actions": {
+                      "候補なしを応答する": {
+                        "runAfter": {},
+                        "type": "Response",
+                        "kind": "PowerApp",
+                        "inputs": {
+                          "statusCode": 400,
+                          "body": {
+                            "flowid": "",
+                            "displayname": "",
+                            "url": "",
+                            "candidates": "[]",
+                            "message": "フローが見つかりません。名前と環境を確認するか、フローの URL を指定してください。"
+                          },
+                          "schema": {
+                            "type": "object",
+                            "properties": {
+                              "flowid": {
+                                "title": "flowid",
+                                "x-ms-dynamically-added": true,
+                                "type": "string"
+                              },
+                              "displayname": {
+                                "title": "displayname",
+                                "x-ms-dynamically-added": true,
+                                "type": "string"
+                              },
+                              "url": {
+                                "title": "url",
+                                "x-ms-dynamically-added": true,
+                                "type": "string"
+                              },
+                              "candidates": {
+                                "title": "candidates",
+                                "x-ms-dynamically-added": true,
+                                "type": "string"
+                              },
+                              "message": {
+                                "title": "message",
+                                "x-ms-dynamically-added": true,
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "候補なしで終了する": {
+                        "runAfter": {
+                          "候補なしを応答する": [
+                            "Succeeded",
+                            "Failed",
+                            "Skipped",
+                            "TimedOut"
+                          ]
+                        },
+                        "type": "Terminate",
+                        "inputs": {
+                          "runStatus": "Failed",
+                          "runError": {
+                            "message": "フローが見つかりません。名前と環境を確認するか、フローの URL を指定してください。"
+                          }
+                        }
+                      }
+                    },
+                    "else": {
+                      "actions": {}
+                    }
+                  },
+                  "候補が複数あるとき": {
+                    "runAfter": {
+                      "候補がないとき": [
+                        "Succeeded"
+                      ]
+                    },
+                    "type": "If",
+                    "expression": {
+                      "greater": [
+                        "@length(body('候補'))",
+                        1
+                      ]
+                    },
+                    "actions": {
+                      "複数の候補を応答する": {
+                        "runAfter": {},
+                        "type": "Response",
+                        "kind": "PowerApp",
+                        "inputs": {
+                          "statusCode": 400,
+                          "body": {
+                            "flowid": "",
+                            "displayname": "",
+                            "url": "",
+                            "candidates": "@{string(body('候補'))}",
+                            "message": "同じ名前のフローが複数あります。candidates の ID を指定してください。"
+                          },
+                          "schema": {
+                            "type": "object",
+                            "properties": {
+                              "flowid": {
+                                "title": "flowid",
+                                "x-ms-dynamically-added": true,
+                                "type": "string"
+                              },
+                              "displayname": {
+                                "title": "displayname",
+                                "x-ms-dynamically-added": true,
+                                "type": "string"
+                              },
+                              "url": {
+                                "title": "url",
+                                "x-ms-dynamically-added": true,
+                                "type": "string"
+                              },
+                              "candidates": {
+                                "title": "candidates",
+                                "x-ms-dynamically-added": true,
+                                "type": "string"
+                              },
+                              "message": {
+                                "title": "message",
+                                "x-ms-dynamically-added": true,
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "複数の候補で終了する": {
+                        "runAfter": {
+                          "複数の候補を応答する": [
+                            "Succeeded",
+                            "Failed",
+                            "Skipped",
+                            "TimedOut"
+                          ]
+                        },
+                        "type": "Terminate",
+                        "inputs": {
+                          "runStatus": "Failed",
+                          "runError": {
+                            "message": "同じ名前のフローが複数あります。candidates の ID を指定してください。"
+                          }
+                        }
+                      }
+                    },
+                    "else": {
+                      "actions": {}
+                    }
+                  }
+                }
+              }
+            },
+            "複製元の_ID": {
+              "runAfter": {
+                "ID_か名前か": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Compose",
+              "inputs": "@if(and(equals(length(outputs('入力の_ID')), 36), equals(length(split(outputs('入力の_ID'), '-')), 5)), outputs('入力の_ID'), first(body('候補'))?['flowid'])"
+            },
+            "フローの取得": {
+              "runAfter": {
+                "複製元の_ID": [
+                  "Succeeded"
+                ]
+              },
+              "type": "If",
+              "expression": {
+                "equals": [
+                  "@equals(triggerBody()?['boolean'], true)",
+                  true
+                ]
+              },
+              "actions": {
+                "フローの取得_管理者": {
+                  "runAfter": {},
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_flowmanagement",
+                      "operationId": "AdminGetFlow",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_flowmanagement"
+                    },
+                    "parameters": {
+                      "environmentName": "@outputs('環境_ID')",
+                      "flowName": "@outputs('複製元の_ID')",
+                      "includeFlowDefinition": true
+                    },
+                    "authentication": {
+                      "type": "Raw",
+                      "value": "@json(decodeBase64(triggerOutputs().headers['X-MS-APIM-Tokens']))['$ConnectionKey']"
+                    }
+                  }
+                }
+              },
+              "else": {
+                "actions": {
+                  "フローの取得_自分": {
+                    "runAfter": {},
+                    "type": "OpenApiConnection",
+                    "inputs": {
+                      "host": {
+                        "connectionName": "shared_flowmanagement",
+                        "operationId": "GetFlow",
+                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_flowmanagement"
+                      },
+                      "parameters": {
+                        "environmentName": "@outputs('環境_ID')",
+                        "flowName": "@outputs('複製元の_ID')"
+                      },
+                      "authentication": {
+                        "type": "Raw",
+                        "value": "@json(decodeBase64(triggerOutputs().headers['X-MS-APIM-Tokens']))['$ConnectionKey']"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "接続を選択する": {
+              "runAfter": {
+                "フローの取得": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Select",
+              "inputs": {
+                "from": "@coalesce(if(equals(triggerBody()?['boolean'], true), body('フローの取得_管理者'), body('フローの取得_自分'))?['properties']?['connectionReferences'], json('[]'))",
+                "select": {
+                  "connectionName": "@item()?['connectionName']",
+                  "id": "@item()?['id']"
+                }
+              }
+            },
+            "コネクタの確認": {
+              "runAfter": {
+                "コネクタの名前": [
+                  "Succeeded"
+                ]
+              },
+              "type": "If",
+              "expression": {
+                "not": {
+                  "equals": [
+                    "@length(body('コネクタの名前'))",
+                    "@length(union(body('コネクタの名前'), body('コネクタの名前')))"
+                  ]
+                }
+              },
+              "actions": {
+                "接続の重複を応答する": {
+                  "runAfter": {},
+                  "type": "Response",
+                  "kind": "PowerApp",
+                  "inputs": {
+                    "statusCode": 400,
+                    "body": {
+                      "flowid": "",
+                      "displayname": "",
+                      "url": "",
+                      "candidates": "[]",
+                      "message": "同じコネクタの接続を 2 つ以上使うフローは複製できません。"
+                    },
+                    "schema": {
+                      "type": "object",
+                      "properties": {
+                        "flowid": {
+                          "title": "flowid",
+                          "x-ms-dynamically-added": true,
+                          "type": "string"
+                        },
+                        "displayname": {
+                          "title": "displayname",
+                          "x-ms-dynamically-added": true,
+                          "type": "string"
+                        },
+                        "url": {
+                          "title": "url",
+                          "x-ms-dynamically-added": true,
+                          "type": "string"
+                        },
+                        "candidates": {
+                          "title": "candidates",
+                          "x-ms-dynamically-added": true,
+                          "type": "string"
+                        },
+                        "message": {
+                          "title": "message",
+                          "x-ms-dynamically-added": true,
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "接続の重複で終了する": {
+                  "runAfter": {
+                    "接続の重複を応答する": [
+                      "Succeeded",
+                      "Failed",
+                      "Skipped",
+                      "TimedOut"
+                    ]
+                  },
+                  "type": "Terminate",
+                  "inputs": {
+                    "runStatus": "Failed",
+                    "runError": {
+                      "message": "同じコネクタの接続を 2 つ以上使うフローは複製できません。"
+                    }
+                  }
+                }
+              },
+              "else": {
+                "actions": {}
+              }
+            },
+            "コネクタの名前": {
+              "runAfter": {
+                "接続を選択する": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Select",
+              "inputs": {
+                "from": "@body('接続を選択する')",
+                "select": "@last(split(item()?['id'], '/'))"
+              }
+            },
+            "子フローの確認": {
+              "runAfter": {
+                "コネクタの確認": [
+                  "Succeeded"
+                ]
+              },
+              "type": "If",
+              "expression": {
+                "contains": [
+                  "@string(if(equals(triggerBody()?['boolean'], true), body('フローの取得_管理者'), body('フローの取得_自分'))?['properties']?['definition'])",
+                  "\"type\":\"Workflow\""
+                ]
+              },
+              "actions": {
+                "子フローの呼び出しを応答する": {
+                  "runAfter": {},
+                  "type": "Response",
+                  "kind": "PowerApp",
+                  "inputs": {
+                    "statusCode": 400,
+                    "body": {
+                      "flowid": "",
+                      "displayname": "",
+                      "url": "",
+                      "candidates": "[]",
+                      "message": "子フローを呼び出すフローは複製できません。Power Automate の [名前を付けて保存] を使ってください。"
+                    },
+                    "schema": {
+                      "type": "object",
+                      "properties": {
+                        "flowid": {
+                          "title": "flowid",
+                          "x-ms-dynamically-added": true,
+                          "type": "string"
+                        },
+                        "displayname": {
+                          "title": "displayname",
+                          "x-ms-dynamically-added": true,
+                          "type": "string"
+                        },
+                        "url": {
+                          "title": "url",
+                          "x-ms-dynamically-added": true,
+                          "type": "string"
+                        },
+                        "candidates": {
+                          "title": "candidates",
+                          "x-ms-dynamically-added": true,
+                          "type": "string"
+                        },
+                        "message": {
+                          "title": "message",
+                          "x-ms-dynamically-added": true,
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "子フローの呼び出しで終了する": {
+                  "runAfter": {
+                    "子フローの呼び出しを応答する": [
+                      "Succeeded",
+                      "Failed",
+                      "Skipped",
+                      "TimedOut"
+                    ]
+                  },
+                  "type": "Terminate",
+                  "inputs": {
+                    "runStatus": "Failed",
+                    "runError": {
+                      "message": "子フローを呼び出すフローは複製できません。Power Automate の [名前を付けて保存] を使ってください。"
+                    }
+                  }
+                }
+              },
+              "else": {
+                "actions": {}
+              }
+            },
+            "定義を文字列にする": {
+              "runAfter": {
+                "子フローの確認": [
+                  "Succeeded"
+                ]
+              },
+              "type": "SetVariable",
+              "inputs": {
+                "name": "Definition",
+                "value": "@{string(if(equals(triggerBody()?['boolean'], true), body('フローの取得_管理者'), body('フローの取得_自分'))?['properties']?['definition'])}"
+              }
+            },
+            "Apply_to_each_connector": {
+              "foreach": "@body('コネクタの名前')",
+              "runAfter": {
+                "定義を文字列にする": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Foreach",
+              "runtimeConfiguration": {
+                "concurrency": {
+                  "repetitions": 1
+                }
+              },
+              "description": "定義の中の接続の名前から -1 などの番号を外し、作成のときに接続が割り当てられるようにする",
+              "actions": {
+                "置き換えた定義": {
+                  "runAfter": {},
+                  "type": "Compose",
+                  "inputs": "@replace(replace(replace(variables('Definition'), concat('\"connectionName\":\"', item(), '-1\"'), concat('\"connectionName\":\"', item(), '\"')), concat('\"connectionName\":\"', item(), '-2\"'), concat('\"connectionName\":\"', item(), '\"')), concat('\"connectionName\":\"', item(), '-3\"'), concat('\"connectionName\":\"', item(), '\"'))"
+                },
+                "定義を更新する": {
+                  "runAfter": {
+                    "置き換えた定義": [
+                      "Succeeded"
+                    ]
+                  },
+                  "type": "SetVariable",
+                  "inputs": {
+                    "name": "Definition",
+                    "value": "@outputs('置き換えた定義')"
+                  }
+                }
+              }
+            },
+            "フローを作成する": {
+              "runAfter": {
+                "Apply_to_each_connector": [
+                  "Succeeded"
+                ]
+              },
+              "type": "If",
+              "expression": {
+                "greater": [
+                  "@length(body('接続を選択する'))",
+                  0
+                ]
+              },
+              "actions": {
+                "フローの作成_接続あり": {
+                  "runAfter": {},
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_flowmanagement",
+                      "operationId": "CreateFlow",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_flowmanagement"
+                    },
+                    "parameters": {
+                      "environmentName": "@outputs('環境_ID')",
+                      "Flow/properties/displayName": "@concat(if(equals(triggerBody()?['boolean'], true), body('フローの取得_管理者'), body('フローの取得_自分'))?['properties']?['displayName'], '_', formatDateTime(convertFromUtc(utcNow(), 'Tokyo Standard Time'), 'yyyyMMddHHmmss'))",
+                      "Flow/properties/definition": "@json(variables('Definition'))",
+                      "Flow/properties/state": "@if(equals(triggerBody()?['boolean_1'], true), 'Started', 'Stopped')",
+                      "Flow/properties/connectionReferences": "@body('接続を選択する')"
+                    },
+                    "authentication": {
+                      "type": "Raw",
+                      "value": "@json(decodeBase64(triggerOutputs().headers['X-MS-APIM-Tokens']))['$ConnectionKey']"
+                    },
+                    "retryPolicy": {
+                      "type": "none"
+                    }
+                  }
+                }
+              },
+              "else": {
+                "actions": {
+                  "フローの作成_接続なし": {
+                    "runAfter": {},
+                    "type": "OpenApiConnection",
+                    "inputs": {
+                      "host": {
+                        "connectionName": "shared_flowmanagement",
+                        "operationId": "CreateFlow",
+                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_flowmanagement"
+                      },
+                      "parameters": {
+                        "environmentName": "@outputs('環境_ID')",
+                        "Flow/properties/displayName": "@concat(if(equals(triggerBody()?['boolean'], true), body('フローの取得_管理者'), body('フローの取得_自分'))?['properties']?['displayName'], '_', formatDateTime(convertFromUtc(utcNow(), 'Tokyo Standard Time'), 'yyyyMMddHHmmss'))",
+                        "Flow/properties/definition": "@json(variables('Definition'))",
+                        "Flow/properties/state": "@if(equals(triggerBody()?['boolean_1'], true), 'Started', 'Stopped')"
+                      },
+                      "authentication": {
+                        "type": "Raw",
+                        "value": "@json(decodeBase64(triggerOutputs().headers['X-MS-APIM-Tokens']))['$ConnectionKey']"
+                      },
+                      "retryPolicy": {
+                        "type": "none"
+                      }
+                    }
+                  }
+                }
+              },
+              "description": "接続を使わないフローでは、接続の一覧を渡すと失敗するため、渡さずに作成する"
+            }
+          }
+        },
+        "PowerApp_または_Flow_に応答する": {
+          "runAfter": {
+            "複製": [
+              "Succeeded"
+            ]
+          },
+          "type": "Response",
+          "kind": "PowerApp",
+          "inputs": {
+            "statusCode": 200,
+            "body": {
+              "flowid": "@{coalesce(outputs('フローの作成_接続あり')?['body/name'], outputs('フローの作成_接続なし')?['body/name'])}",
+              "displayname": "@{coalesce(outputs('フローの作成_接続あり')?['body/properties/displayName'], outputs('フローの作成_接続なし')?['body/properties/displayName'])}",
+              "url": "@{concat('https://make.powerautomate.com/environments/', outputs('環境_ID'), '/flows/', coalesce(outputs('フローの作成_接続あり')?['body/name'], outputs('フローの作成_接続なし')?['body/name']), '/details')}",
+              "candidates": "[]",
+              "message": ""
+            },
+            "schema": {
+              "type": "object",
+              "properties": {
+                "flowid": {
+                  "title": "flowid",
+                  "x-ms-dynamically-added": true,
+                  "type": "string"
+                },
+                "displayname": {
+                  "title": "displayname",
+                  "x-ms-dynamically-added": true,
+                  "type": "string"
+                },
+                "url": {
+                  "title": "url",
+                  "x-ms-dynamically-added": true,
+                  "type": "string"
+                },
+                "candidates": {
+                  "title": "candidates",
+                  "x-ms-dynamically-added": true,
+                  "type": "string"
+                },
+                "message": {
+                  "title": "message",
+                  "x-ms-dynamically-added": true,
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "失敗したときの処理": {
+          "runAfter": {
+            "複製": [
+              "Failed",
+              "TimedOut"
+            ]
+          },
+          "type": "Scope",
+          "actions": {
+            "失敗を応答する": {
+              "runAfter": {},
+              "type": "Response",
+              "kind": "PowerApp",
+              "inputs": {
+                "statusCode": 400,
+                "body": {
+                  "flowid": "",
+                  "displayname": "",
+                  "url": "",
+                  "candidates": "[]",
+                  "message": "フローを複製できませんでした。フローの所有者であること、環境、接続を確認してください。"
+                },
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "flowid": {
+                      "title": "flowid",
+                      "x-ms-dynamically-added": true,
+                      "type": "string"
+                    },
+                    "displayname": {
+                      "title": "displayname",
+                      "x-ms-dynamically-added": true,
+                      "type": "string"
+                    },
+                    "url": {
+                      "title": "url",
+                      "x-ms-dynamically-added": true,
+                      "type": "string"
+                    },
+                    "candidates": {
+                      "title": "candidates",
+                      "x-ms-dynamically-added": true,
+                      "type": "string"
+                    },
+                    "message": {
+                      "title": "message",
+                      "x-ms-dynamically-added": true,
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "失敗で終了する": {
+              "runAfter": {
+                "失敗を応答する": [
+                  "Succeeded",
+                  "Failed",
+                  "Skipped",
+                  "TimedOut"
+                ]
+              },
+              "type": "Terminate",
+              "inputs": {
+                "runStatus": "Failed",
+                "runError": {
+                  "message": "フローを複製できませんでした。フローの所有者であること、環境、接続を確認してください。"
+                }
+              }
+            }
+          }
+        }
+      },
+      "outputs": {}
+    }
+  },
+  "schemaVersion": "1.0.0.0"
+}
